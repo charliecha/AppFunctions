@@ -139,9 +139,6 @@ class VoiceInputMethodService : InputMethodService() {
 
     private fun onMicClick() {
         // HARDCODE for emulator testing — remove before release
-        handleRecognitionResult("创见笔记今天的会议记录")
-        return
-
         when (currentState) {
             UiState.IDLE, UiState.ERROR -> {
                 if (hasAudioPermission()) startRecognition() else requestAudioPermission()
