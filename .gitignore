@@ -1,5 +1,6 @@
 # Build outputs
 /app/build/
+/note-provider/build/
 /build/
 *.apk
 *.aab
