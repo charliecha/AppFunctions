@@ -1,7 +1,0 @@
-com.example.noteprovider.note-provider-pngs-0 /Users/chazongxun/Documents/GitHub/AppFunctions/note-provider/build/generated/res/pngs/debug
-com.example.noteprovider.note-provider-updated_navigation_xml-1 /Users/chazongxun/Documents/GitHub/AppFunctions/note-provider/build/generated/updated_navigation_xml/debug
-com.example.noteprovider.note-provider-packageDebugResources-2 /Users/chazongxun/Documents/GitHub/AppFunctions/note-provider/build/intermediates/incremental/debug/packageDebugResources/merged.dir
-com.example.noteprovider.note-provider-packageDebugResources-3 /Users/chazongxun/Documents/GitHub/AppFunctions/note-provider/build/intermediates/incremental/debug/packageDebugResources/stripped.dir
-com.example.noteprovider.note-provider-debug-4 /Users/chazongxun/Documents/GitHub/AppFunctions/note-provider/build/intermediates/merged_res/debug/mergeDebugResources
-com.example.noteprovider.note-provider-debug-5 /Users/chazongxun/Documents/GitHub/AppFunctions/note-provider/src/debug/res
-com.example.noteprovider.note-provider-main-6 /Users/chazongxun/Documents/GitHub/AppFunctions/note-provider/src/main/res
