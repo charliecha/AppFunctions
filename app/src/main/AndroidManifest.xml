@@ -3,6 +3,11 @@
 
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.EXECUTE_APP_FUNCTIONS" />
+
+    <queries>
+        <package android:name="com.example.noteprovider" />
+    </queries>
 
     <application
         android:label="语音输入法"
@@ -22,6 +27,16 @@
                 android:name="android.view.im"
                 android:resource="@xml/method" />
         </service>
+
+        <!-- Stub activity to qualify for ASSISTANT role (needed for EXECUTE_APP_FUNCTION) -->
+        <activity
+            android:name=".AssistActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
 
         <!-- 透明 Activity 用于申请运行时权限 -->
         <activity

@@ -1,0 +1,8 @@
+com.example.noteprovider
+id etTest
+id recycler
+id tvTitle
+id tv_time
+id tv_title
+layout activity_main
+layout item_note

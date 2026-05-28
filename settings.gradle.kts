@@ -15,3 +15,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "VoiceIME"
 include(":app")
+include(":note-provider")

@@ -7,13 +7,24 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.inputmethodservice.InputMethodService
+import android.os.Build
+import android.util.Log
 import android.view.View
 import android.widget.ImageButton
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class VoiceInputMethodService : InputMethodService() {
+
+    private companion object {
+        const val TAG = "VoiceIME_Service"
+    }
 
     private enum class UiState { IDLE, LISTENING, ERROR, DISABLED }
 
@@ -23,6 +34,7 @@ class VoiceInputMethodService : InputMethodService() {
 
     private var recognitionManager: VoiceRecognitionManager? = null
     private var currentState = UiState.IDLE
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     private val permissionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -36,18 +48,17 @@ class VoiceInputMethodService : InputMethodService() {
         }
     }
 
-    // Task 2.1: onCreateInputView
+    override fun onEvaluateInputViewShown(): Boolean = true
+
     override fun onCreateInputView(): View {
         val view = layoutInflater.inflate(R.layout.voice_keyboard, null)
         btnMic = view.findViewById(R.id.btn_mic)
         tvStatus = view.findViewById(R.id.tv_status)
         tvPartial = view.findViewById(R.id.tv_partial)
-
         btnMic.setOnClickListener { onMicClick() }
         return view
     }
 
-    // Task 2.2: lifecycle
     override fun onStartInputView(info: android.view.inputmethod.EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         LocalBroadcastManager.getInstance(this).registerReceiver(
@@ -60,11 +71,9 @@ class VoiceInputMethodService : InputMethodService() {
                 tvPartial.post { tvPartial.text = text }
             },
             onResult = { text ->
-                commitText(text)
-                tvPartial.post {
-                    tvPartial.text = ""
-                    updateUiState(UiState.IDLE)
-                }
+                // Task 5.4: try App Function first, fall back to commitText
+                tvPartial.post { tvPartial.text = "" }
+                handleRecognitionResult(text)
             },
             onError = { message ->
                 tvStatus.post {
@@ -74,8 +83,6 @@ class VoiceInputMethodService : InputMethodService() {
                 }
             }
         )
-
-        // Task 3.4: check ASR availability
         if (recognitionManager?.isAvailable == false) {
             updateUiState(UiState.DISABLED)
             tvStatus.text = "设备不支持语音识别"
@@ -91,20 +98,55 @@ class VoiceInputMethodService : InputMethodService() {
         super.onFinishInputView(finishingInput)
     }
 
-    // Task 2.3: commitText
+    private fun handleRecognitionResult(text: String) {
+        Log.d(TAG, "handleRecognitionResult text='$text' SDK=${Build.VERSION.SDK_INT}")
+        val intent = IntentParser.parse(text)
+        if (intent == null) {
+            Log.d(TAG, "no intent parsed, committing text")
+            commitText(text)
+            updateUiState(UiState.IDLE)
+            return
+        }
+        Log.d(TAG, "intent=$intent, launching coroutine")
+        scope.launch {
+            try {
+                when (intent) {
+                    is CreateNoteIntent -> {
+                        Log.d(TAG, "calling AppFunctionCaller.createNote title='${intent.title}'")
+                        val id = AppFunctionCaller.createNote(
+                            this@VoiceInputMethodService,
+                            title = intent.title
+                        )
+                        Log.d(TAG, "createNote returned id=$id")
+                        if (id >= 0) {
+                            AppFunctionCaller.openNote(this@VoiceInputMethodService, id)
+                        } else {
+                            Log.w(TAG, "createNote returned negative id, falling back to commitText")
+                            commitText(text)
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "createNote exception, falling back to commitText", e)
+                commitText(text)
+            } finally {
+                updateUiState(UiState.IDLE)
+            }
+        }
+    }
+
     private fun commitText(text: String) {
         currentInputConnection?.commitText("$text ", 1)
     }
 
-    // Task 5.4: mic button logic
     private fun onMicClick() {
+        // HARDCODE for emulator testing — remove before release
+        handleRecognitionResult("创见笔记今天的会议记录")
+        return
+
         when (currentState) {
             UiState.IDLE, UiState.ERROR -> {
-                if (hasAudioPermission()) {
-                    startRecognition()
-                } else {
-                    requestAudioPermission()
-                }
+                if (hasAudioPermission()) startRecognition() else requestAudioPermission()
             }
             UiState.LISTENING -> {
                 recognitionManager?.stop()
@@ -120,7 +162,6 @@ class VoiceInputMethodService : InputMethodService() {
         recognitionManager?.start()
     }
 
-    // Task 3.2 + 3.3: UI state management
     private fun updateUiState(state: UiState) {
         currentState = state
         when (state) {
@@ -137,7 +178,6 @@ class VoiceInputMethodService : InputMethodService() {
             UiState.ERROR -> {
                 btnMic.isEnabled = true
                 btnMic.alpha = 1f
-                // tvStatus set by caller with specific message
             }
             UiState.DISABLED -> {
                 btnMic.isEnabled = false
@@ -150,11 +190,9 @@ class VoiceInputMethodService : InputMethodService() {
         ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
                 PackageManager.PERMISSION_GRANTED
 
-    // Task 4.3: request permission via transparent Activity
     private fun requestAudioPermission() {
-        val intent = Intent(this, PermissionActivity::class.java).apply {
+        startActivity(Intent(this, PermissionActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        startActivity(intent)
+        })
     }
 }

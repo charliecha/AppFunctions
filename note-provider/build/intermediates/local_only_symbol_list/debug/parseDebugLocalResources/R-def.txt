@@ -1,0 +1,9 @@
+R_DEF: Internal format may change without notice
+local
+id etTest
+id recycler
+id tvTitle
+id tv_time
+id tv_title
+layout activity_main
+layout item_note
