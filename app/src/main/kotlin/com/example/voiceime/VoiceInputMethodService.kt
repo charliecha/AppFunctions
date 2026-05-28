@@ -57,6 +57,7 @@ class VoiceInputMethodService : InputMethodService() {
         tvStatus = view.findViewById(R.id.tv_status)
         tvPartial = view.findViewById(R.id.tv_partial)
         btnMic.setOnClickListener { onMicClick() }
+        btnMic.setOnLongClickListener { onMicLongClick(); true }
         return view
     }
 
@@ -138,7 +139,6 @@ class VoiceInputMethodService : InputMethodService() {
     }
 
     private fun onMicClick() {
-        // HARDCODE for emulator testing — remove before release
         when (currentState) {
             UiState.IDLE, UiState.ERROR -> {
                 if (hasAudioPermission()) startRecognition() else requestAudioPermission()
@@ -150,6 +150,11 @@ class VoiceInputMethodService : InputMethodService() {
             }
             UiState.DISABLED -> { /* no-op */ }
         }
+    }
+
+    // Long-press fires a hardcoded phrase for emulator/debug testing (no real mic needed).
+    private fun onMicLongClick() {
+        handleRecognitionResult("创见笔记今天的会议记录")
     }
 
     private fun startRecognition() {

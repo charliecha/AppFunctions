@@ -39,6 +39,8 @@ class VoiceRecognitionManager(
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
         putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
         putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN")
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "zh-CN")
     }
 
     private val listener = object : RecognitionListener {
@@ -67,8 +69,9 @@ class VoiceRecognitionManager(
                 SpeechRecognizer.ERROR_NETWORK,
                 SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "网络不可用，请检查连接后重试"
                 SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
-                SpeechRecognizer.ERROR_NO_MATCH -> "未识别到语音，请重试"
-                else -> "识别失败，请重试"
+                SpeechRecognizer.ERROR_NO_MATCH,
+                -1 -> "未识别到语音，请重试"  // -1: Google NO_SPEECH_DETECTED private code
+                else -> "识别失败 (${error})，请重试"
             }
             onError(message)
         }
