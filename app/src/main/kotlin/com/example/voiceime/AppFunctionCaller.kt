@@ -53,15 +53,15 @@ object AppFunctionCaller {
                 .setParameters(docBuilder.build())
                 .build()
             val manager = context.getSystemService(AppFunctionManager::class.java) ?: return false
-            withTimeout(5_000) {
-                suspendCancellableCoroutine { cont ->
+            val response = withTimeout(5_000) {
+                suspendCancellableCoroutine<ExecuteAppFunctionResponse> { cont ->
                     manager.executeAppFunction(
                         request,
                         Executors.newSingleThreadExecutor(),
                         CancellationSignal(),
                         object : OutcomeReceiver<ExecuteAppFunctionResponse, AppFunctionException> {
                             override fun onResult(result: ExecuteAppFunctionResponse) {
-                                cont.resume(true)
+                                cont.resume(result)
                             }
                             override fun onError(error: AppFunctionException) {
                                 cont.resumeWithException(error)
@@ -70,6 +70,14 @@ object AppFunctionCaller {
                     )
                 }
             }
+            // After CREATE_NOTE, refresh the note list. The response id is always 0 due to
+            // hidden API restrictions on ExecuteAppFunctionResponse, so pass -1 to openNote
+            // to trigger a list refresh without highlighting a wrong entry.
+            if (schemaType == SCHEMA_CREATE_NOTE) {
+                Log.d(TAG, "executeFunction CREATE_NOTE done, opening note list")
+                openNote(context, -1L)
+            }
+            true
         } catch (e: Exception) {
             Log.e(TAG, "executeFunction failed for $schemaType", e)
             false
