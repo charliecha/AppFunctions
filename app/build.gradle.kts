@@ -4,12 +4,12 @@ plugins {
 
 android {
     namespace = "com.example.voiceime"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.example.voiceime"
-        minSdk = 21
-        targetSdk = 36
+        minSdk = 36
+        targetSdk = 37
         versionCode = 1
         versionName = "1.0"
     }
@@ -33,5 +33,5 @@ android {
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.localbroadcastmanager:localbroadcastmanager:1.1.0")
-    // App Functions caller uses framework android.app.appfunctions API directly
+    implementation("androidx.appfunctions:appfunctions:1.0.0-alpha09")
 }

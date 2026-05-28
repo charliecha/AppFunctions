@@ -29,6 +29,11 @@ android {
     kotlin {
         jvmToolchain(17)
     }
+
+    packaging {
+        // Static app_functions_v2.xml in src/main/assets takes precedence; drop KSP-generated copy.
+        resources.excludes += "assets/app_functions_v2.xml"
+    }
 }
 
 ksp {

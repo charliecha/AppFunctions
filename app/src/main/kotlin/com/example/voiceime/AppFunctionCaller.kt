@@ -10,9 +10,10 @@ import android.os.Build
 import android.os.CancellationSignal
 import android.os.OutcomeReceiver
 import android.util.Log
-import kotlinx.coroutines.Dispatchers
+import androidx.appfunctions.AppFunctionSearchSpec
+import androidx.appfunctions.metadata.AppFunctionMetadata
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.util.concurrent.Executors
 import kotlin.coroutines.resume
@@ -21,128 +22,109 @@ import kotlin.coroutines.resumeWithException
 object AppFunctionCaller {
 
     private const val TAG = "VoiceIME_Caller"
-    private const val NOTE_PROVIDER_PKG = "com.example.noteprovider"
-    private const val CREATE_NOTE_FUNCTION_ID =
-        "com.example.noteprovider.NoteAppFunctionService#createNote"
-    private const val OPEN_NOTE_FUNCTION_ID =
-        "com.example.noteprovider.NoteAppFunctionService#openNote"
+    private const val SCHEMA_CREATE_NOTE = "actions.intent.CREATE_NOTE"
+    private const val SCHEMA_OPEN_NOTE = "actions.intent.OPEN_NOTE"
 
     suspend fun createNote(context: Context, title: String, content: String = ""): Long {
-        Log.d(TAG, "createNote called title='$title' SDK=${Build.VERSION.SDK_INT}")
-        if (Build.VERSION.SDK_INT < 36) {
-            Log.w(TAG, "SDK < 36, returning -1")
-            return -1L
-        }
+        Log.d(TAG, "createNote title='$title' SDK=${Build.VERSION.SDK_INT}")
+        if (Build.VERSION.SDK_INT < 36) return -1L
 
-        // Try via AppFunctionManager API first; fall back to shell cmd for dev/testing
+        val fn = resolveFunction(context, SCHEMA_CREATE_NOTE) ?: return -1L
+
         return try {
-            createNoteViaApi(context, title, content)
-        } catch (e: AppFunctionException) {
-            if (e.errorCode == 1000 /* EXECUTE_APP_FUNCTION permission denied */) {
-                Log.w(TAG, "API denied (no privilege), falling back to shell cmd for testing")
-                createNoteViaShell(title, content)
-            } else {
-                throw e
-            }
-        }
-    }
-
-    private suspend fun createNoteViaApi(context: Context, title: String, content: String): Long {
-        val manager = context.getSystemService(AppFunctionManager::class.java)
-            ?: throw IllegalStateException("AppFunctionManager is null")
-        Log.d(TAG, "AppFunctionManager obtained, building request functionId=$CREATE_NOTE_FUNCTION_ID")
-
-        return withTimeout(5_000) {
-            suspendCancellableCoroutine { cont ->
-                val params = GenericDocument.Builder<GenericDocument.Builder<*>>(
-                    "params", "", "CreateNoteParams"
-                ).setPropertyString("title", title)
-                    .setPropertyString("content", content)
-                    .build()
-
-                val request = ExecuteAppFunctionRequest.Builder(NOTE_PROVIDER_PKG, CREATE_NOTE_FUNCTION_ID)
-                    .setParameters(params)
-                    .build()
-
-                Log.d(TAG, "calling executeAppFunction")
-                manager.executeAppFunction(
-                    request,
-                    Executors.newSingleThreadExecutor(),
-                    CancellationSignal(),
-                    object : OutcomeReceiver<ExecuteAppFunctionResponse, AppFunctionException> {
-                        override fun onResult(result: ExecuteAppFunctionResponse) {
-                            val id = result.resultDocument.getPropertyLong("id")
-                            Log.d(TAG, "executeAppFunction onResult id=$id")
-                            cont.resume(id)
+            val params = GenericDocument.Builder<GenericDocument.Builder<*>>(
+                "params", "", "CreateNoteParams"
+            ).setPropertyString("title", title)
+                .setPropertyString("content", content)
+                .build()
+            val request = ExecuteAppFunctionRequest.Builder(fn.packageName, fn.id)
+                .setParameters(params)
+                .build()
+            val manager = context.getSystemService(AppFunctionManager::class.java)
+                ?: return -1L
+            val id = withTimeout(5_000) {
+                suspendCancellableCoroutine { cont ->
+                    manager.executeAppFunction(
+                        request,
+                        Executors.newSingleThreadExecutor(),
+                        CancellationSignal(),
+                        object : OutcomeReceiver<ExecuteAppFunctionResponse, AppFunctionException> {
+                            override fun onResult(result: ExecuteAppFunctionResponse) {
+                                cont.resume(result.resultDocument.getPropertyLong("id"))
+                            }
+                            override fun onError(error: AppFunctionException) {
+                                cont.resumeWithException(error)
+                            }
                         }
-                        override fun onError(error: AppFunctionException) {
-                            Log.e(TAG, "executeAppFunction onError errorCode=${error.errorCode} msg=${error.message}", error)
-                            cont.resumeWithException(error)
-                        }
-                    }
-                )
+                    )
+                }
             }
+            Log.d(TAG, "createNote id=$id")
+            id
+        } catch (e: Exception) {
+            Log.e(TAG, "createNote failed", e)
+            -1L
         }
     }
 
     suspend fun openNote(context: Context, noteId: Long) {
-        Log.d(TAG, "openNote called noteId=$noteId SDK=${Build.VERSION.SDK_INT}")
+        Log.d(TAG, "openNote noteId=$noteId SDK=${Build.VERSION.SDK_INT}")
         if (Build.VERSION.SDK_INT < 36) return
-        val manager = context.getSystemService(AppFunctionManager::class.java) ?: return
 
-        withTimeout(5_000) {
-            suspendCancellableCoroutine { cont ->
-                val params = GenericDocument.Builder<GenericDocument.Builder<*>>(
-                    "params", "", "OpenNoteParams"
-                ).setPropertyLong("noteId", noteId).build()
+        val fn = resolveFunction(context, SCHEMA_OPEN_NOTE) ?: return
 
-                val request = ExecuteAppFunctionRequest.Builder(NOTE_PROVIDER_PKG, OPEN_NOTE_FUNCTION_ID)
-                    .setParameters(params)
-                    .build()
-
-                Log.d(TAG, "calling executeAppFunction openNote")
-                manager.executeAppFunction(
-                    request,
-                    Executors.newSingleThreadExecutor(),
-                    CancellationSignal(),
-                    object : OutcomeReceiver<ExecuteAppFunctionResponse, AppFunctionException> {
-                        override fun onResult(result: ExecuteAppFunctionResponse) {
-                            Log.d(TAG, "openNote onResult")
-                            cont.resume(Unit)
+        try {
+            val params = GenericDocument.Builder<GenericDocument.Builder<*>>(
+                "params", "", "OpenNoteParams"
+            ).setPropertyLong("noteId", noteId).build()
+            val request = ExecuteAppFunctionRequest.Builder(fn.packageName, fn.id)
+                .setParameters(params)
+                .build()
+            val manager = context.getSystemService(AppFunctionManager::class.java) ?: return
+            withTimeout(5_000) {
+                suspendCancellableCoroutine<Unit> { cont ->
+                    manager.executeAppFunction(
+                        request,
+                        Executors.newSingleThreadExecutor(),
+                        CancellationSignal(),
+                        object : OutcomeReceiver<ExecuteAppFunctionResponse, AppFunctionException> {
+                            override fun onResult(result: ExecuteAppFunctionResponse) {
+                                cont.resume(Unit)
+                            }
+                            override fun onError(error: AppFunctionException) {
+                                cont.resume(Unit) // non-fatal
+                            }
                         }
-                        override fun onError(error: AppFunctionException) {
-                            Log.e(TAG, "openNote onError errorCode=${error.errorCode}", error)
-                            cont.resume(Unit) // non-fatal, don't propagate
-                        }
-                    }
-                )
+                    )
+                }
             }
+            Log.d(TAG, "openNote done")
+        } catch (e: Exception) {
+            Log.e(TAG, "openNote failed", e)
         }
     }
 
-    // Shell-based fallback for emulator testing where EXECUTE_APP_FUNCTIONS privilege isn't available.
-    // Requires android.permission.INTERNET (already declared) for no extra manifest entry.
-    private suspend fun createNoteViaShell(title: String, content: String): Long {
-        return withContext(kotlinx.coroutines.Dispatchers.IO) {
-            val params = """{"title":"$title","content":"$content"}"""
-            val cmd = arrayOf(
-                "cmd", "app_function", "execute-app-function",
-                "--package", NOTE_PROVIDER_PKG,
-                "--function", CREATE_NOTE_FUNCTION_ID,
-                "--parameters", params,
-                "--brief-yaml"
-            )
-            Log.d(TAG, "createNoteViaShell cmd=${cmd.joinToString(" ")}")
-            val proc = Runtime.getRuntime().exec(cmd)
-            val out = proc.inputStream.bufferedReader().readText()
-            val err = proc.errorStream.bufferedReader().readText()
-            proc.waitFor()
-            Log.d(TAG, "shell out='$out' err='$err'")
-            // Extract return value from YAML output: "androidAppfunctionsReturnValue: <N>"
-            val match = Regex("""androidAppfunctionsReturnValue:\s*(\d+)""").find(out)
-            val id = match?.groupValues?.get(1)?.toLongOrNull() ?: -1L
-            Log.d(TAG, "createNoteViaShell id=$id")
-            id
+    private suspend fun resolveFunction(context: Context, schemaType: String): AppFunctionMetadata? {
+        // schemaType = "actions.intent.CREATE_NOTE" → category="actions.intent", name="CREATE_NOTE"
+        val dot = schemaType.lastIndexOf('.')
+        val category = schemaType.substring(0, dot)
+        val name = schemaType.substring(dot + 1)
+        val spec = AppFunctionSearchSpec(schemaCategory = category, schemaName = name)
+        val manager = androidx.appfunctions.AppFunctionManager.getInstance(context)
+            ?: return null
+        return try {
+            withTimeout(5_000) {
+                manager.observeAppFunctions(spec)
+                    .first()
+                    .flatMap { it.appFunctions }
+                    .firstOrNull()
+            }.also { fn ->
+                if (fn == null) Log.w(TAG, "resolveFunction: no provider for $schemaType")
+                else Log.d(TAG, "resolveFunction: ${fn.packageName}#${fn.id}")
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "resolveFunction failed for $schemaType", e)
+            null
         }
     }
 }
