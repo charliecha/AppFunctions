@@ -1,7 +1,8 @@
 package com.example.voiceime
 
 sealed class AppFunctionIntent {
-    data class CreateNote(val title: String, val content: String = "") : AppFunctionIntent()
-    data class OpenNote(val noteId: Long) : AppFunctionIntent()
+    /** LLM decided to invoke a specific AppFunction with the given params. */
+    data class Execute(val schemaType: String, val params: Map<String, Any>) : AppFunctionIntent()
+    /** LLM decided no AppFunction matches — fall back to commitText. */
     object None : AppFunctionIntent()
 }

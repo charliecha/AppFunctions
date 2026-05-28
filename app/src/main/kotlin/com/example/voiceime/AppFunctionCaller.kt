@@ -25,6 +25,57 @@ object AppFunctionCaller {
     private const val SCHEMA_CREATE_NOTE = "actions.intent.CREATE_NOTE"
     private const val SCHEMA_OPEN_NOTE = "actions.intent.OPEN_NOTE"
 
+    /** Generic executor: resolves function by schemaType, builds params from map, executes. */
+    suspend fun executeFunction(context: Context, schemaType: String, params: Map<String, Any>): Boolean {
+        Log.d(TAG, "executeFunction schemaType='$schemaType' params=$params SDK=${Build.VERSION.SDK_INT}")
+        if (Build.VERSION.SDK_INT < 36) return false
+
+        val fn = resolveFunction(context, schemaType) ?: return false
+
+        return try {
+            val docBuilder = GenericDocument.Builder<GenericDocument.Builder<*>>("params", "", "${schemaType.substringAfterLast('.')}Params")
+            for ((key, value) in params) {
+                when (value) {
+                    is String -> docBuilder.setPropertyString(key, value)
+                    is Long -> docBuilder.setPropertyLong(key, value)
+                    is Int -> docBuilder.setPropertyLong(key, value.toLong())
+                    is Double -> docBuilder.setPropertyDouble(key, value)
+                    is Boolean -> docBuilder.setPropertyBoolean(key, value)
+                    // org.json returns Integer for small numbers — handle explicitly
+                    else -> if (value.javaClass.name == "java.lang.Integer") {
+                        docBuilder.setPropertyLong(key, (value as Number).toLong())
+                    } else {
+                        docBuilder.setPropertyString(key, value.toString())
+                    }
+                }
+            }
+            val request = ExecuteAppFunctionRequest.Builder(fn.packageName, fn.id)
+                .setParameters(docBuilder.build())
+                .build()
+            val manager = context.getSystemService(AppFunctionManager::class.java) ?: return false
+            withTimeout(5_000) {
+                suspendCancellableCoroutine { cont ->
+                    manager.executeAppFunction(
+                        request,
+                        Executors.newSingleThreadExecutor(),
+                        CancellationSignal(),
+                        object : OutcomeReceiver<ExecuteAppFunctionResponse, AppFunctionException> {
+                            override fun onResult(result: ExecuteAppFunctionResponse) {
+                                cont.resume(true)
+                            }
+                            override fun onError(error: AppFunctionException) {
+                                cont.resumeWithException(error)
+                            }
+                        }
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "executeFunction failed for $schemaType", e)
+            false
+        }
+    }
+
     suspend fun createNote(context: Context, title: String, content: String = ""): Long {
         Log.d(TAG, "createNote title='$title' SDK=${Build.VERSION.SDK_INT}")
         if (Build.VERSION.SDK_INT < 36) return -1L

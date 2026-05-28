@@ -2,6 +2,10 @@ package com.example.voiceime
 
 import android.content.Context
 import android.util.Log
+import androidx.appfunctions.AppFunctionManager
+import androidx.appfunctions.AppFunctionSearchSpec
+import androidx.appfunctions.metadata.AppFunctionMetadata
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
 import okhttp3.Call
@@ -16,7 +20,7 @@ import java.io.IOException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-class LlmIntentResolver(context: Context) {
+class LlmIntentResolver(private val context: Context) {
 
     private val TAG = "VoiceIME_LLM"
 
@@ -53,7 +57,12 @@ class LlmIntentResolver(context: Context) {
         }
         return try {
             withTimeout(10_000) {
-                callLlm(cfg, text)
+                val functions = discoverFunctions()
+                if (functions.isEmpty()) {
+                    Log.w(TAG, "No AppFunctions discovered, skipping LLM call")
+                    return@withTimeout null
+                }
+                callLlm(cfg, text, functions)
             }
         } catch (e: Exception) {
             Log.e(TAG, "LLM call failed", e)
@@ -61,22 +70,33 @@ class LlmIntentResolver(context: Context) {
         }
     }
 
-    private suspend fun callLlm(cfg: Config, text: String): AppFunctionIntent? {
+    private suspend fun discoverFunctions(): List<AppFunctionMetadata> {
+        val manager = AppFunctionManager.getInstance(context) ?: return emptyList()
+        return try {
+            withTimeout(5_000) {
+                manager.observeAppFunctions(AppFunctionSearchSpec())
+                    .first()
+                    .flatMap { it.appFunctions }
+                    .filter { it.isEnabled }
+            }.also { fns ->
+                Log.d(TAG, "Discovered ${fns.size} AppFunctions: ${fns.map { "${it.schema?.category}.${it.schema?.name}" }}")
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "discoverFunctions failed", e)
+            emptyList()
+        }
+    }
+
+    private suspend fun callLlm(
+        cfg: Config,
+        text: String,
+        functions: List<AppFunctionMetadata>,
+    ): AppFunctionIntent? {
         val url = "${cfg.baseUrl.trimEnd('/')}/openai/deployments/${cfg.deployment}" +
                 "/chat/completions?api-version=${cfg.apiVersion}"
 
-        val systemPrompt = """
-            You are an intent classifier for a voice input method on Android.
-            Available actions:
-            - create_note: create a new note. Required field: title (string). Optional: content (string).
-            - open_note: open an existing note by ID. Required field: noteId (integer).
-            - none: the user's speech does not match any action.
-
-            Respond ONLY with a JSON object. Examples:
-            {"action":"create_note","title":"Meeting notes","content":""}
-            {"action":"open_note","noteId":3}
-            {"action":"none"}
-        """.trimIndent()
+        val systemPrompt = buildSystemPrompt(functions)
+        Log.d(TAG, "system prompt:\n$systemPrompt")
 
         val body = JSONObject().apply {
             put("messages", org.json.JSONArray().apply {
@@ -89,7 +109,7 @@ class LlmIntentResolver(context: Context) {
                     put("content", text)
                 })
             })
-            put("max_completion_tokens", 100)
+            put("max_completion_tokens", 200)
             put("temperature", 0)
         }.toString()
 
@@ -115,11 +135,40 @@ class LlmIntentResolver(context: Context) {
             })
         }
 
-        return parseResponse(responseBody)
+        return parseResponse(responseBody, functions)
     }
 
-    private fun parseResponse(responseBody: String): AppFunctionIntent? {
-        Log.d(TAG, "raw response: ${responseBody.take(500)}")
+    private fun buildSystemPrompt(functions: List<AppFunctionMetadata>): String {
+        val actionLines = functions.joinToString("\n") { fn ->
+            val schemaType = "${fn.schema?.category}.${fn.schema?.name}"
+            val paramDesc = fn.parameters.joinToString(", ") { p ->
+                val req = if (p.isRequired) "required" else "optional"
+                "${p.name} ($req)"
+            }
+            "- $schemaType: params { $paramDesc }"
+        }
+        return """
+            You are an intent classifier for a voice input method on Android.
+            Map the user's speech to one of the available AppFunctions, or "none" if no match.
+
+            Available AppFunctions:
+            $actionLines
+
+            Respond ONLY with a JSON object in this format:
+            {"action":"<schemaType>","params":{<param key-value pairs>}}
+            or {"action":"none"} if no function matches.
+
+            Examples:
+            {"action":"actions.intent.CREATE_NOTE","params":{"title":"meeting notes","content":""}}
+            {"action":"actions.intent.OPEN_NOTE","params":{"noteId":3}}
+            {"action":"none"}
+        """.trimIndent()
+    }
+
+    private fun parseResponse(
+        responseBody: String,
+        functions: List<AppFunctionMetadata>,
+    ): AppFunctionIntent? {
         return try {
             val root = JSONObject(responseBody)
             val content = root
@@ -129,17 +178,23 @@ class LlmIntentResolver(context: Context) {
                 .getString("content")
                 .trim()
             Log.d(TAG, "LLM content: $content")
-            val intent = JSONObject(content)
-            when (intent.getString("action")) {
-                "create_note" -> AppFunctionIntent.CreateNote(
-                    title = intent.optString("title", ""),
-                    content = intent.optString("content", ""),
-                )
-                "open_note" -> AppFunctionIntent.OpenNote(
-                    noteId = intent.getLong("noteId"),
-                )
-                else -> null
+            val obj = JSONObject(content)
+            val action = obj.getString("action")
+            if (action == "none") return null
+
+            // Validate the action is a known discovered function
+            val fn = functions.firstOrNull { "${it.schema?.category}.${it.schema?.name}" == action }
+            if (fn == null) {
+                Log.w(TAG, "LLM returned unknown action '$action', ignoring")
+                return null
             }
+
+            val paramsObj = obj.optJSONObject("params") ?: JSONObject()
+            val params = mutableMapOf<String, Any>()
+            paramsObj.keys().forEach { key ->
+                params[key] = paramsObj.get(key)
+            }
+            AppFunctionIntent.Execute(schemaType = action, params = params)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to parse LLM response", e)
             null

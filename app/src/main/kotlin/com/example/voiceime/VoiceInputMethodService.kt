@@ -107,24 +107,17 @@ class VoiceInputMethodService : InputMethodService() {
             Log.d(TAG, "LLM intent=$intent")
             try {
                 when (intent) {
-                    is AppFunctionIntent.CreateNote -> {
-                        Log.d(TAG, "calling AppFunctionCaller.createNote title='${intent.title}'")
-                        val id = AppFunctionCaller.createNote(
+                    is AppFunctionIntent.Execute -> {
+                        Log.d(TAG, "executing ${intent.schemaType} params=${intent.params}")
+                        val ok = AppFunctionCaller.executeFunction(
                             this@VoiceInputMethodService,
-                            title = intent.title,
-                            content = intent.content,
+                            schemaType = intent.schemaType,
+                            params = intent.params,
                         )
-                        Log.d(TAG, "createNote returned id=$id")
-                        if (id >= 0) {
-                            AppFunctionCaller.openNote(this@VoiceInputMethodService, id)
-                        } else {
-                            Log.w(TAG, "createNote returned negative id, falling back to commitText")
+                        if (!ok) {
+                            Log.w(TAG, "executeFunction failed, falling back to commitText")
                             commitText(text)
                         }
-                    }
-                    is AppFunctionIntent.OpenNote -> {
-                        Log.d(TAG, "calling AppFunctionCaller.openNote noteId=${intent.noteId}")
-                        AppFunctionCaller.openNote(this@VoiceInputMethodService, intent.noteId)
                     }
                     is AppFunctionIntent.None, null -> {
                         Log.d(TAG, "no intent, committing text")
