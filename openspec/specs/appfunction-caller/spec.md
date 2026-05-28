@@ -15,11 +15,15 @@ IME SHALL 将语音识别结果解析为 App Function 调用意图，当前仅�
 - **THEN** 返回无意图，触发降级流程（直接 commitText）
 
 ### Requirement: 调用 App Function
-IME SHALL 通过 `AppFunctionManager.executeAppFunction` 调用目标 App 的函数。
+IME SHALL 通过 schema 发现机制（而非硬编码包名）定位目标 App Function，再通过 `AppFunctionManager.executeAppFunction` 发起调用。
 
-#### Scenario: 调用成功
-- **WHEN** 意图解析成功且目标 App Function 存在
-- **THEN** 调用 `executeAppFunction`，等待结果，显示 Toast "笔记已创建"，不向输入框 commitText
+#### Scenario: schema 查询成功，调用成功
+- **WHEN** 意图解析成功，且 `getAppFunctions(schema=actions.intent.CREATE_NOTE)` 返回非空列表
+- **THEN** 取第一个结果的 package name 和 function ID 构造请求，调用 `executeAppFunction`，等待结果
+
+#### Scenario: schema 查询结果为空，降级
+- **WHEN** `getAppFunctions(schema=actions.intent.CREATE_NOTE)` 返回空列表
+- **THEN** 捕获该情况，将原始识别文字通过 `commitText` 上屏
 
 #### Scenario: 调用失败降级
 - **WHEN** `executeAppFunction` 抛出异常（App 未安装、函数不存在、超时等）
