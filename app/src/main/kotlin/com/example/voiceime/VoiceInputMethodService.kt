@@ -32,6 +32,7 @@ class VoiceInputMethodService : InputMethodService() {
     private lateinit var tvStatus: TextView
     private lateinit var tvPartial: TextView
 
+    private var llmResolver: LlmIntentResolver? = null
     private var recognitionManager: VoiceRecognitionManager? = null
     private var currentState = UiState.IDLE
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -65,6 +66,7 @@ class VoiceInputMethodService : InputMethodService() {
             permissionReceiver,
             IntentFilter(PermissionActivity.ACTION_PERMISSION_RESULT)
         )
+        if (llmResolver == null) llmResolver = LlmIntentResolver(this)
         recognitionManager = VoiceRecognitionManager(
             context = this,
             onPartial = { text ->
@@ -100,22 +102,17 @@ class VoiceInputMethodService : InputMethodService() {
 
     private fun handleRecognitionResult(text: String) {
         Log.d(TAG, "handleRecognitionResult text='$text' SDK=${Build.VERSION.SDK_INT}")
-        val intent = IntentParser.parse(text)
-        if (intent == null) {
-            Log.d(TAG, "no intent parsed, committing text")
-            commitText(text)
-            updateUiState(UiState.IDLE)
-            return
-        }
-        Log.d(TAG, "intent=$intent, launching coroutine")
         scope.launch {
+            val intent = llmResolver?.resolve(text)
+            Log.d(TAG, "LLM intent=$intent")
             try {
                 when (intent) {
-                    is CreateNoteIntent -> {
+                    is AppFunctionIntent.CreateNote -> {
                         Log.d(TAG, "calling AppFunctionCaller.createNote title='${intent.title}'")
                         val id = AppFunctionCaller.createNote(
                             this@VoiceInputMethodService,
-                            title = intent.title
+                            title = intent.title,
+                            content = intent.content,
                         )
                         Log.d(TAG, "createNote returned id=$id")
                         if (id >= 0) {
@@ -125,9 +122,17 @@ class VoiceInputMethodService : InputMethodService() {
                             commitText(text)
                         }
                     }
+                    is AppFunctionIntent.OpenNote -> {
+                        Log.d(TAG, "calling AppFunctionCaller.openNote noteId=${intent.noteId}")
+                        AppFunctionCaller.openNote(this@VoiceInputMethodService, intent.noteId)
+                    }
+                    is AppFunctionIntent.None, null -> {
+                        Log.d(TAG, "no intent, committing text")
+                        commitText(text)
+                    }
                 }
             } catch (e: Exception) {
-                Log.e(TAG, "createNote exception, falling back to commitText", e)
+                Log.e(TAG, "AppFunction call failed, falling back to commitText", e)
                 commitText(text)
             } finally {
                 updateUiState(UiState.IDLE)
