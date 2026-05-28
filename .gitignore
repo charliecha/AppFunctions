@@ -16,3 +16,13 @@ local.properties
 
 # OS
 .DS_Store
+
+# Kotlin compiler cache
+.kotlin/
+
+# Decompiled / extracted class files
+META-INF/
+androidx/
+
+# Test screenshots
+screen*.png
